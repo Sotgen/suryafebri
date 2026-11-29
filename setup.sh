@@ -346,11 +346,11 @@ echo "& plughin Account" >>/etc/ssh/.ssh.db
 }
 function install_xray() {
 clear
-print_install "Core Xray 1.8.24 Latest Version"
+print_install "Core Xray ${XRAY_VER:-25.3.6} (XHTTP support)"
 domainSock_dir="/run/xray";! [ -d $domainSock_dir ] && mkdir  $domainSock_dir
 chown www-data.www-data $domainSock_dir
 latest_version="$(curl -s https://api.github.com/repos/XTLS/Xray-core/releases | grep tag_name | sed -E 's/.*"v(.*)".*/\1/' | head -n 1)"
-XRAY_VER="1.8.24"
+XRAY_VER="${XRAY_VER:-25.3.6}"
 mkdir -p /run/xray /var/log/xray /usr/local/share/xray /usr/local/etc/xray
 cd /tmp
 rm -rf xray-pkg Xray-linux-64.zip
@@ -365,7 +365,7 @@ wget -O /etc/xray/config.json "${REPO}Cfg/config.json" >/dev/null 2>&1
 wget -O /etc/systemd/system/runn.service "${REPO}Fls/runn.service" >/dev/null 2>&1
 domain=$(cat /etc/xray/domain)
 IPVS=$(cat /etc/xray/ipvps)
-print_success "Core Xray 1.8.24 Latest Version"
+print_success "Core Xray ${XRAY_VER}"
 clear
 curl -s ipinfo.io/city >>/etc/xray/city
 curl -s ipinfo.io/org | cut -d " " -f 2-10 >>/etc/xray/isp
