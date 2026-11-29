@@ -195,7 +195,132 @@
            "serviceName": "ss-grpc"
           }
        }
-    }	
+    },
+    {
+      "listen": "127.0.0.1",
+      "port": "10009",
+      "protocol": "vless",
+      "settings": {
+        "decryption":"none",
+        "clients": [
+          {
+            "id": "1d1c1d94-6987-4658-a4dc-8821a30fe7e0"
+#vlessup
+          }
+        ]
+      },
+      "streamSettings":{
+        "network": "httpupgrade",
+        "httpupgradeSettings": {
+          "path": "/upvless"
+        }
+      }
+    },
+    {
+      "listen": "127.0.0.1",
+      "port": "10010",
+      "protocol": "vless",
+      "settings": {
+        "decryption":"none",
+        "clients": [
+          {
+            "id": "1d1c1d94-6987-4658-a4dc-8821a30fe7e0"
+#vlessxh
+          }
+        ]
+      },
+      "streamSettings":{
+        "network": "xhttp",
+        "xhttpSettings": {
+          "path": "/xhvless",
+          "mode": "auto"
+        }
+      }
+    },
+    {
+      "listen": "127.0.0.1",
+      "port": "10020",
+      "protocol": "vmess",
+      "settings": {
+        "clients": [
+          {
+            "id": "1d1c1d94-6987-4658-a4dc-8821a30fe7e0",
+            "alterId": 0
+#vmessup
+          }
+        ]
+      },
+      "streamSettings":{
+        "network": "httpupgrade",
+        "httpupgradeSettings": {
+          "path": "/upvmess"
+        }
+      }
+    },
+    {
+      "listen": "127.0.0.1",
+      "port": "10021",
+      "protocol": "vmess",
+      "settings": {
+        "clients": [
+          {
+            "id": "1d1c1d94-6987-4658-a4dc-8821a30fe7e0",
+            "alterId": 0
+#vmessxh
+          }
+        ]
+      },
+      "streamSettings":{
+        "network": "xhttp",
+        "xhttpSettings": {
+          "path": "/xhvmess",
+          "mode": "auto"
+        }
+      }
+    },
+    {
+      "listen": "127.0.0.1",
+      "port": "10022",
+      "protocol": "trojan",
+      "settings": {
+        "decryption":"none",
+        "clients": [
+          {
+            "password": "1d1c1d94-6987-4658-a4dc-8821a30fe7e0"
+#trojanup
+          }
+        ],
+        "udp": true
+      },
+      "streamSettings":{
+        "network": "httpupgrade",
+        "httpupgradeSettings": {
+          "path": "/uptrojan"
+        }
+      }
+    },
+    {
+      "listen": "127.0.0.1",
+      "port": "10023",
+      "protocol": "trojan",
+      "settings": {
+        "decryption":"none",
+        "clients": [
+          {
+            "password": "1d1c1d94-6987-4658-a4dc-8821a30fe7e0"
+#trojanxh
+          }
+        ],
+        "udp": true
+      },
+      "streamSettings":{
+        "network": "xhttp",
+        "xhttpSettings": {
+          "path": "/xhtrojan",
+          "mode": "auto"
+        }
+      }
+    }
   ],
   "outbounds": [
     {
