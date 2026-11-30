@@ -6,10 +6,10 @@ print_install "Memasang SlowDNS Server"
 # File slowdns-linux-amd64.tar.gz di root repo Anda (${REPO} = .../Sotgen/suryafebri/main/).
 : "${SLOWDNS_URL:=${REPO}slowdns-linux-amd64.tar.gz}"
 # Sidik jari (SHA256) file di atas, supaya file yang berubah/diganti orang lain ditolak.
-: "${SLOWDNS_SHA256:=6aa42455cd142953270a342e3c24c9c946fdc4ef3cad1e5c02f27711ffc6ad41}"
+: "${SLOWDNS_SHA256:=c390101005e3dbb7c661f4fe3977ced8849d24a30f8375f285d72c89e938de37}"
 : "${SLOWDNS_DIR:=/root/slowdns}"
-# Tujuan SlowDNS (SSH di VPS ini). Ubah kalau SSH bukan di port 22.
-: "${SLOWDNS_UPSTREAM:=127.0.0.1:22}"
+# Tujuan SlowDNS: 127.0.0.1:80 (HAProxy -> Dropbear/WS). Ubah ke 127.0.0.1:22 untuk SSH langsung.
+: "${SLOWDNS_UPSTREAM:=127.0.0.1:80}"
 # 1 = pakai ulang key lama (/etc/slowdns/server.key) supaya akun lama tetap jalan.
 # 0 = buat key baru (public key berubah, user harus ganti public key di aplikasi).
 : "${SLOWDNS_KEEP_OLD_KEY:=0}"
