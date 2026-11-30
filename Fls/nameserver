@@ -14,9 +14,9 @@ REPO="https://raw.githubusercontent.com/Sotgen/suryafebri/main/"
 
 # ================= KREDENSIAL CLOUDFLARE =================
 # API Token (izin: Zone Read + DNS Edit untuk domain Anda). CF_EMAIL harus kosong.
-# Bisa ditimpa lewat env: CF_KEY=... bash nameserver
+# Isi lewat env: CF_KEY=... bash nameserver, atau biarkan kosong (akan ditanya & disimpan di /root/.cf-slowdns.conf)
 CF_EMAIL=""
-CF_KEY="${CF_KEY:-cfat_21Y2ZY8WJarm3VWF1PPTMwzHhddffpilWzv7v7ABbdc54f5e}"
+CF_KEY="${CF_KEY:-}"
 # =========================================================
 
 if [ "${EUID}" -ne 0 ]; then
@@ -151,9 +151,9 @@ print_install "Memasang SlowDNS Server"
 
 # ================= PENGATURAN (ubah di sini) =================
 : "${SLOWDNS_URL:=${REPO}slowdns-linux-amd64.tar.gz}"
-: "${SLOWDNS_SHA256:=ecf0cda4ec2974675d2d62441843598565b9912b92a49c23b8b51032cc4fffc2}"
+: "${SLOWDNS_SHA256:=c390101005e3dbb7c661f4fe3977ced8849d24a30f8375f285d72c89e938de37}"
 : "${SLOWDNS_DIR:=/root/slowdns}"
-: "${SLOWDNS_UPSTREAM:=127.0.0.1:22}"
+: "${SLOWDNS_UPSTREAM:=127.0.0.1:80}"
 # Domain NS default (tekan Enter di prompt untuk memakainya)
 : "${SLOWDNS_DEFAULT_NS:=dns.suryates.alwaristore.biz.id}"
 # 1 = pakai ulang key lama, 0 = buat key baru (pubkey berubah)
@@ -255,8 +255,14 @@ fi
 # --- Verifikasi: domain di slowdns.env harus sama dengan yang dipilih ---
 if [ -f "$SLOWDNS_DIR/slowdns.env" ]; then
 sed -i "s|^SLOWDNS_DOMAIN=.*|SLOWDNS_DOMAIN=\"${ns_domain}\"|" "$SLOWDNS_DIR/slowdns.env"
+sed -i "s|^SLOWDNS_UPSTREAM_ADDR=.*|SLOWDNS_UPSTREAM_ADDR=\"${SLOWDNS_UPSTREAM}\"|" "$SLOWDNS_DIR/slowdns.env"
 systemctl daemon-reload
 systemctl restart slowdns
+sleep 1
+if ! systemctl is-active --quiet slowdns; then
+print_error "Service slowdns tidak aktif (cek: journalctl -u slowdns -n 30)"
+return 1
+fi
 fi
 
 # --- Kompatibilitas dengan menu/skrip lama ---
@@ -270,6 +276,7 @@ echo -e "${YELLOW}----------------------------------------------${FONT}"
 echo -e " NS Domain  : $ns_domain"
 echo -e " Public Key : $(cat $SLOWDNS_DIR/server.pub)"
 echo -e " Port       : UDP 53  (buka di firewall VPS & panel provider)"
+echo -e " Upstream   : $(grep '^SLOWDNS_UPSTREAM_ADDR=' "$SLOWDNS_DIR/slowdns.env" 2>/dev/null | cut -d= -f2- | tr -d '"')"
 if [[ $CF_AUTO -eq 1 ]]; then
 echo -e " Record DNS : A   $CF_HOST  ->  $lip   (otomatis, DNS only)"
 echo -e "              NS  $ns_domain  ->  $CF_HOST   (otomatis)"
