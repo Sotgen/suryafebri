@@ -6,7 +6,7 @@ print_install "Memasang SlowDNS Server"
 # File slowdns-linux-amd64.tar.gz di root repo Anda (${REPO} = .../Sotgen/suryafebri/main/).
 : "${SLOWDNS_URL:=${REPO}slowdns-linux-amd64.tar.gz}"
 # Sidik jari (SHA256) file di atas, supaya file yang berubah/diganti orang lain ditolak.
-: "${SLOWDNS_SHA256:=3032c3636038fd1bbaa641bed2dded935b03b725a2dc294b47e4ad18c0940689}"
+: "${SLOWDNS_SHA256:=6597025b110a0e7da30621bcbdee6268ecf76bf4dae2992c8803aab71bc1edbe}"
 : "${SLOWDNS_DIR:=/root/slowdns}"
 # Tujuan SlowDNS: 127.0.0.1:80 (HAProxy -> Dropbear/WS). Ubah ke 127.0.0.1:22 untuk SSH langsung.
 : "${SLOWDNS_UPSTREAM:=127.0.0.1:80}"
