@@ -16,7 +16,13 @@ read -p "IP		         :  " IP
 echo -e ""
 SUB_DOMAIN=${SUB}.${DO}
 NS_DOMAIN=*.${SUB_DOMAIN}
-CF_KEY=cfat_4UqbF3UcCyIfozj0D631YjicjeIVxH5OBVgF9fnQ7f2de8d7
+# Token Cloudflare JANGAN ditulis di script. Isi lewat env CF_KEY, file /etc/apicf, atau ketik saat diminta.
+CF_KEY="${CF_KEY:-}"
+[ -z "$CF_KEY" ] && [ -s /etc/apicf ] && CF_KEY=$(cat /etc/apicf)
+if [ -z "$CF_KEY" ]; then
+    read -rsp "CLOUDFLARE API TOKEN (Zone Read + DNS Edit): " CF_KEY; echo
+    ( umask 077; printf '%s' "$CF_KEY" > /etc/apicf )
+fi
 set -euo pipefail
 echo "Pointing Domain for $SUB_DOMAIN..."
 ZONE=$(
