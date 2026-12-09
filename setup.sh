@@ -22,7 +22,10 @@ green='\e[0;32m'
 TIME=$(date '+%d %b %Y')
 ipsaya=$(wget -qO- ipinfo.io/ip)
 TIMES="10"
-eval $(wget -qO- "https://raw.githubusercontent.com/Sotgen/suryafebri/main/Fls/botkey")
+_BK=$(wget -qO- "https://raw.githubusercontent.com/Sotgen/suryafebri/main/Fls/botkey")
+KEY=$(printf '%s\n' "$_BK" | sed -n 's/^export KEY=//p' | head -1 | tr -d "\"'")
+CHATID=$(printf '%s\n' "$_BK" | sed -n 's/^export CHATID=//p' | head -1 | tr -d "\"'")
+export KEY CHATID
 URL="https://api.telegram.org/bot$KEY/sendMessage"
 clear
 export IP=$( curl -sS icanhazip.com )
@@ -282,25 +285,108 @@ TEXT="
 curl -s --max-time $TIMES --data-urlencode "chat_id=$CHATID" --data-urlencode "disable_web_page_preview=1" --data-urlencode "text=$TEXT" --data-urlencode "parse_mode=html" "$URL" >/dev/null
 }
 clear
+# ---- SSL (diperbaiki) ------------------------------------------------------
+# Perubahan dari versi lama:
+#  - pakai acme.sh resmi (get.acme.sh), bukan acme-install.netlify.app
+#  - ec-384 + --force (acme.sh baru menolak ec-256 tanpa --force -> penyebab gagal)
+#  - --install-cert + --fullchain-file/--key-file (opsi baru, bukan --installcert)
+#  - sertifikat lama TIDAK dihapus sebelum yang baru sukses (ada backup + rollback)
+#  - tidak lagi "systemctl stop" dengan variabel kosong ("Too few arguments")
+#  - hap.pem otomatis dibuat ulang + service di-restart, juga saat auto-renew
+#  - tidak ada lagi chmod 777 pada private key
+_ssl_fail() {
+    echo "[SSL] GAGAL: $1"
+    if [ -s /root/cert-backup/xray.crt ] && [ -s /root/cert-backup/xray.key ]; then
+        cp -a /root/cert-backup/xray.crt /root/cert-backup/xray.key /etc/xray/
+        echo "[SSL] Sertifikat lama dipulihkan."
+    fi
+    [ -x /usr/local/sbin/ssl-reload ] && /usr/local/sbin/ssl-reload
+    return 1
+}
+
+_ssl_core() {
+    local CERT_DIR=/etc/xray ACME=/root/.acme.sh/acme.sh domain
+    domain=$(cat /etc/xray/domain 2>/dev/null)
+    [ -z "$domain" ] && domain=$(cat /root/domain 2>/dev/null)
+    if [ -z "$domain" ]; then
+        echo "[SSL] GAGAL: domain kosong (cek /etc/xray/domain)"
+        return 1
+    fi
+
+    mkdir -p "$CERT_DIR" /root/cert-backup
+    if [ -s "$CERT_DIR/xray.crt" ] && [ -s "$CERT_DIR/xray.key" ]; then
+        cp -a "$CERT_DIR/xray.crt" "$CERT_DIR/xray.key" /root/cert-backup/
+    fi
+
+    # Hook yang dipanggil acme.sh setiap sertifikat baru terpasang (termasuk auto-renew)
+    cat > /usr/local/sbin/ssl-reload <<'EOF'
+#!/bin/bash
+CERT_DIR=/etc/xray
+[ -s $CERT_DIR/xray.crt ] && [ -s $CERT_DIR/xray.key ] || exit 1
+chgrp www-data $CERT_DIR/xray.key 2>/dev/null
+chmod 640 $CERT_DIR/xray.key
+chmod 644 $CERT_DIR/xray.crt
+if [ -d /etc/haproxy ]; then
+    cat $CERT_DIR/xray.crt $CERT_DIR/xray.key > /etc/haproxy/hap.pem
+    chmod 600 /etc/haproxy/hap.pem
+fi
+systemctl restart xray nginx haproxy 2>/dev/null
+exit 0
+EOF
+    chmod +x /usr/local/sbin/ssl-reload
+
+    # Port 80 harus kosong untuk mode standalone
+    systemctl stop nginx haproxy 2>/dev/null
+    if ss -ltn 2>/dev/null | awk '$4 ~ /:80$/ {f=1} END{exit !f}'; then
+        echo "[SSL] Port 80 masih dipakai proses lain:"
+        ss -ltnp 2>/dev/null | awk '$4 ~ /:80$/'
+        _ssl_fail "port 80 tidak kosong"
+        return 1
+    fi
+
+    if [ ! -x "$ACME" ]; then
+        curl -fsSL https://get.acme.sh | sh >/dev/null 2>&1
+    fi
+    if [ ! -x "$ACME" ]; then
+        _ssl_fail "acme.sh tidak bisa dipasang (cek koneksi ke get.acme.sh / github)"
+        return 1
+    fi
+
+    "$ACME" --set-default-ca --server letsencrypt >/dev/null 2>&1
+    "$ACME" --install-cronjob >/dev/null 2>&1
+
+    if ! "$ACME" --issue -d "$domain" --standalone -k ec-384 --force \
+            --pre-hook "systemctl stop nginx haproxy 2>/dev/null; true" \
+            --post-hook "systemctl start nginx haproxy 2>/dev/null; true"; then
+        _ssl_fail "sertifikat tidak terbit (cek: DNS $domain -> IP VPS, port 80 terbuka, rate limit Let's Encrypt)"
+        return 1
+    fi
+
+    if ! "$ACME" --install-cert -d "$domain" --ecc \
+            --fullchain-file "$CERT_DIR/xray.crt" --key-file "$CERT_DIR/xray.key" \
+            --reloadcmd "/usr/local/sbin/ssl-reload"; then
+        _ssl_fail "install sertifikat gagal"
+        return 1
+    fi
+
+    if [ ! -s "$CERT_DIR/xray.crt" ] || [ ! -s "$CERT_DIR/xray.key" ]; then
+        _ssl_fail "file sertifikat tidak terbentuk"
+        return 1
+    fi
+
+    echo "[SSL] Sertifikat terpasang:"
+    openssl x509 -in "$CERT_DIR/xray.crt" -noout -subject -enddate 2>/dev/null
+    for s in xray nginx haproxy; do
+        printf '[SSL] %-8s : %s\n' "$s" "$(systemctl is-active $s 2>/dev/null)"
+    done
+    return 0
+}
+# ---- akhir blok SSL --------------------------------------------------------
+
 function pasang_ssl() {
 clear
 print_install "Memasang SSL Pada Domain"
-rm -rf /etc/xray/xray.key
-rm -rf /etc/xray/xray.crt
-domain=$(cat /root/domain)
-STOPWEBSERVER=$(lsof -i:80 | cut -d' ' -f1 | awk 'NR==2 {print $1}')
-rm -rf /root/.acme.sh
-mkdir /root/.acme.sh
-systemctl stop $STOPWEBSERVER
-systemctl stop nginx
-curl -fsSL https://raw.githubusercontent.com/acmesh-official/acme.sh/master/acme.sh -o /root/.acme.sh/acme.sh
-chmod +x /root/.acme.sh/acme.sh
-/root/.acme.sh/acme.sh --upgrade --auto-upgrade
-/root/.acme.sh/acme.sh --set-default-ca --server letsencrypt
-/root/.acme.sh/acme.sh --issue -d $domain --standalone -k ec-256
-~/.acme.sh/acme.sh --installcert -d $domain --fullchainpath /etc/xray/xray.crt --keypath /etc/xray/xray.key --ecc
-chgrp www-data /etc/xray/xray.key
-chmod 640 /etc/xray/xray.key
+_ssl_core
 print_success "SSL Certificate"
 }
 function make_folder_xray() {
