@@ -761,6 +761,24 @@ wget -O /etc/banner.txt "${REPO}Bnr/issue.net"
 wget -q ${REPO}Fls/setrsyslog.sh && chmod +x setrsyslog.sh && ./setrsyslog.sh
 print_success "Fail2ban"
 }
+function ins_suryagate(){
+clear
+print_install "Memasang gerbang SuryaTunnel (suryagate, default OFF)"
+# Biner dibangun di repo terpisah (workflow release) dan diunduh dari Release "latest".
+# GANTI <user> dengan akun GitHub pemilik repo suryagate.
+SURYAGATE_URL="https://github.com/Sotgen/suryagate/releases/latest/download/suryagate"
+mkdir -p /etc/suryagate; echo "$SURYAGATE_URL" > /etc/suryagate/url
+wget -q -O /usr/local/sbin/suryagate "$SURYAGATE_URL" || rm -f /usr/local/sbin/suryagate
+wget -q -O /usr/local/sbin/suryagate-ctl "${REPO}Fls/suryagate-ctl" || rm -f /usr/local/sbin/suryagate-ctl
+if [ -s /usr/local/sbin/suryagate ] && [ -s /usr/local/sbin/suryagate-ctl ]; then
+chmod +x /usr/local/sbin/suryagate /usr/local/sbin/suryagate-ctl
+/usr/local/sbin/suryagate-ctl provision
+else
+rm -f /usr/local/sbin/suryagate /usr/local/sbin/suryagate-ctl
+echo "suryagate dilewati (Release repo suryagate belum ada; pasang nanti lewat menu Features > 21)"
+fi
+print_success "Suryagate"
+}
 function ins_epro(){
 clear
 print_install "Menginstall ePro WebSocket Proxy"
@@ -1046,6 +1064,7 @@ ins_backup
 ins_swab
 ins_Fail2ban
 ins_epro
+ins_suryagate
 ins_restart
 menu
 profile
