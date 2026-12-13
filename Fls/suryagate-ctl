@@ -8,6 +8,7 @@
 #   suryagate-ctl on             HIDUPKAN penguncian: akun group stbuiltin hanya jalan di SuryaTunnel
 #   suryagate-ctl off            MATIKAN penguncian: akun stbuiltin jalan di aplikasi mana pun
 #   suryagate-ctl status
+#   suryagate-ctl debug on|off   log rinci tiap koneksi gerbang (diagnosa; lihat: journalctl -u suryagate-ws -u suryagate-ssh)
 #   suryagate-ctl update         unduh biner terbaru dari Release repo suryagate (URL di /etc/suryagate/url)
 #
 # Pelanggan biasa (bukan group stbuiltin) tidak terpengaruh, ON maupun OFF.
@@ -281,7 +282,24 @@ update() {
   say "Biner suryagate diperbarui."
 }
 
+debug() {
+  need_root
+  local mode="${1:-}"
+  [ "$mode" = "on" ] || [ "$mode" = "off" ] || fail "pakai: suryagate-ctl debug on|off"
+  for u in /etc/systemd/system/suryagate-ssh.service /etc/systemd/system/suryagate-ws.service; do
+    [ -f "$u" ] || continue
+    sed -i 's/ -verbose//' "$u"
+    [ "$mode" = "on" ] && sed -i '/^ExecStart=/ s/$/ -verbose/' "$u"
+  done
+  systemctl daemon-reload
+  systemctl restart suryagate-ssh suryagate-ws 2>/dev/null
+  say "Debug gerbang: $mode"
+  [ "$mode" = "on" ] && say "Lihat log: journalctl -u suryagate-ws -u suryagate-ssh -f"
+  return 0
+}
+
 case "${1:-}" in
+  debug)     debug "${2:-}" ;;
   update)    update ;;
   provision) provision ;;
   genkey)    genkey ;;
@@ -289,5 +307,5 @@ case "${1:-}" in
   on)        enable_gate && say "Penguncian AKTIF: akun stbuiltin hanya jalan di SuryaTunnel." ;;
   off)       disable_gate && say "Penguncian MATI: akun stbuiltin jalan di aplikasi mana pun." ;;
   status)    status ;;
-  *) echo "pakai: suryagate-ctl provision|genkey|setkey HEX64|on|off|status|update"; exit 1 ;;
+  *) echo "pakai: suryagate-ctl provision|genkey|setkey HEX64|on|off|status|update|debug on|off"; exit 1 ;;
 esac
