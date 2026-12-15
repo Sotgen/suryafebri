@@ -5,6 +5,12 @@
 export DEBIAN_FRONTEND=noninteractive
 
 CERT_DAYS=3650                      # masa berlaku CA & server cert (10 tahun)
+REPO="https://raw.githubusercontent.com/Sotgen/suryafebri/main/"
+# LEGACY_CA=1 : pakai CA lama (dari Vpn/vpn.zip) supaya file .ovpn lama tetap jalan.
+#               CA lama kuncinya publik di GitHub -> kurang aman.
+# LEGACY_CA=0 : buat CA baru (lebih aman, tapi semua user wajib unduh ulang .ovpn).
+LEGACY_CA=${LEGACY_CA:-1}
+VPNZIP=${VPNZIP:-}                  # opsional: path lokal vpn.zip (untuk tes)
 OVPN_DIR=/etc/openvpn
 SRV_DIR=$OVPN_DIR/server
 
@@ -13,18 +19,38 @@ domain=$(cat /root/domain 2>/dev/null)
 [ -z "$domain" ] && domain=$MYIP
 MYIP2="s/xxxxxxxxx/$domain/g"
 
-# Buat CA + sertifikat server memakai openssl langsung (tanpa easy-rsa/zip)
+# Ambil CA lama dari vpn.zip repo sendiri. Return 0 kalau CA valid & key cocok.
+function get_legacy_ca() {
+    local t=/tmp/legacyca.$$ z=${VPNZIP:-$t/vpn.zip}
+    mkdir -p $t
+    [ -f "$z" ] || wget -q -O "$z" "${REPO}Vpn/vpn.zip" || { rm -rf $t; return 1; }
+    unzip -q -o -j "$z" server/ca.crt server/ca.key -d $t 2>/dev/null
+    if [ -s $t/ca.crt ] && [ -s $t/ca.key ] \
+       && openssl x509 -in $t/ca.crt -noout -checkend 86400 >/dev/null 2>&1 \
+       && [ "$(openssl x509 -in $t/ca.crt -noout -pubkey | openssl md5)" = \
+            "$(openssl pkey -in $t/ca.key -pubout | openssl md5)" ]; then
+        cp $t/ca.crt $t/ca.key . && rm -rf $t && return 0
+    fi
+    rm -rf $t; return 1
+}
+
+# Buat CA + sertifikat server memakai openssl langsung (tanpa easy-rsa)
 function make_pki() {
     local d=$1 host=$2
     mkdir -p "$d"
     cd "$d" || return 1
 
-    # CA
-    openssl genrsa -out ca.key 2048 2>/dev/null
-    openssl req -new -x509 -sha256 -days "$CERT_DAYS" -key ca.key -out ca.crt \
-        -subj "/CN=SuryaVPN-CA-$(date +%Y%m%d)" \
-        -addext "basicConstraints=critical,CA:TRUE" \
-        -addext "keyUsage=critical,keyCertSign,cRLSign" 2>/dev/null
+    # CA: lama (kompatibel .ovpn lama) atau baru
+    if [ "$LEGACY_CA" = 1 ] && get_legacy_ca; then
+        echo "Memakai CA lama -> file .ovpn lama tetap bisa dipakai"
+    else
+        [ "$LEGACY_CA" = 1 ] && echo "CA lama tidak tersedia/tidak valid, membuat CA baru (user harus unduh ulang .ovpn)"
+        openssl genrsa -out ca.key 2048 2>/dev/null
+        openssl req -new -x509 -sha256 -days "$CERT_DAYS" -key ca.key -out ca.crt \
+            -subj "/CN=SuryaVPN-CA-$(date +%Y%m%d)" \
+            -addext "basicConstraints=critical,CA:TRUE" \
+            -addext "keyUsage=critical,keyCertSign,cRLSign" 2>/dev/null
+    fi
 
     # Server cert
     openssl genrsa -out server.key 2048 2>/dev/null
@@ -88,7 +114,7 @@ push "dhcp-option DNS 8.8.4.4"
 keepalive 5 30
 cipher AES-256-CBC
 ncp-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-256-CBC:AES-128-CBC
-comp-lzo
+comp-lzo no
 persist-key
 persist-tun
 status openvpn-$proto.log
@@ -121,7 +147,7 @@ persist-key
 persist-tun
 auth-user-pass
 cipher AES-256-CBC
-comp-lzo
+comp-lzo no
 verb 3
 EOF
         sed -i "$MYIP2" $OVPN_DIR/$name.ovpn
