@@ -1,109 +1,146 @@
 #!/bin/bash
+# OpenVPN installer (SuryaVPN) - sertifikat dibuat BARU di server ini.
+# Tidak lagi mengunduh vpn.zip pihak ketiga (sertifikatnya kedaluwarsa
+# dan CA key-nya publik). Menjalankan ulang script ini = perpanjang sertifikat.
 export DEBIAN_FRONTEND=noninteractive
-OS=`uname -m`;
-MYIP=$(wget -qO- ipinfo.io/ip);
-domain=$(cat /root/domain)
-MYIP2="s/xxxxxxxxx/$domain/g";
+
+CERT_DAYS=3650                      # masa berlaku CA & server cert (10 tahun)
+OVPN_DIR=/etc/openvpn
+SRV_DIR=$OVPN_DIR/server
+
+MYIP=$(wget -qO- ipinfo.io/ip || curl -sS ifconfig.me)
+domain=$(cat /root/domain 2>/dev/null)
+[ -z "$domain" ] && domain=$MYIP
+MYIP2="s/xxxxxxxxx/$domain/g"
+
+# Buat CA + sertifikat server memakai openssl langsung (tanpa easy-rsa/zip)
+function make_pki() {
+    local d=$1 host=$2
+    mkdir -p "$d"
+    cd "$d" || return 1
+
+    # CA
+    openssl genrsa -out ca.key 2048 2>/dev/null
+    openssl req -new -x509 -sha256 -days "$CERT_DAYS" -key ca.key -out ca.crt \
+        -subj "/CN=SuryaVPN-CA-$(date +%Y%m%d)" \
+        -addext "basicConstraints=critical,CA:TRUE" \
+        -addext "keyUsage=critical,keyCertSign,cRLSign" 2>/dev/null
+
+    # Server cert
+    openssl genrsa -out server.key 2048 2>/dev/null
+    openssl req -new -key server.key -out server.csr -subj "/CN=$host" 2>/dev/null
+    cat > server.ext <<EOF
+basicConstraints=CA:FALSE
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+subjectAltName=DNS:$host
+EOF
+    openssl x509 -req -sha256 -days "$CERT_DAYS" -in server.csr \
+        -CA ca.crt -CAkey ca.key -CAcreateserial -out server.crt \
+        -extfile server.ext 2>/dev/null
+
+    rm -f server.csr server.ext ca.srl
+    chmod 600 ca.key server.key
+    chmod 644 ca.crt server.crt
+
+    # Verifikasi: kalau gagal, hentikan
+    openssl verify -CAfile ca.crt server.crt >/dev/null 2>&1 || {
+        echo "GAGAL membuat sertifikat OpenVPN"; return 1; }
+}
+
 function ovpn_install() {
-rm -rf /etc/openvpn
-mkdir -p /etc/openvpn
-wget -O /etc/openvpn/vpn.zip "https://raw.githubusercontent.com/diah082/newbie/main/Vpn/vpn.zip" >/dev/null 2>&1
-unzip -d /etc/openvpn/ /etc/openvpn/vpn.zip
-rm -f /etc/openvpn/vpn.zip
-chown -R root:root /etc/openvpn/server/easy-rsa/
+    systemctl stop openvpn-server@server-tcp openvpn-server@server-udp 2>/dev/null
+    rm -rf $OVPN_DIR
+    mkdir -p $SRV_DIR
+    make_pki $SRV_DIR "$domain" || exit 1
+    cd /root || cd /
 }
+
 function config_easy() {
-cd
-mkdir -p /usr/lib/openvpn/
-cp /usr/lib/x86_64-linux-gnu/openvpn/plugins/openvpn-plugin-auth-pam.so /usr/lib/openvpn/openvpn-plugin-auth-pam.so
-sed -i 's/#AUTOSTART="all"/AUTOSTART="all"/g' /etc/default/openvpn
-systemctl enable --now openvpn-server@server-tcp
-systemctl enable --now openvpn-server@server-udp
-/etc/init.d/openvpn restart
+    mkdir -p /usr/lib/openvpn/
+    for p in /usr/lib/x86_64-linux-gnu/openvpn/plugins/openvpn-plugin-auth-pam.so \
+             /usr/lib/aarch64-linux-gnu/openvpn/plugins/openvpn-plugin-auth-pam.so \
+             /usr/lib/openvpn/plugins/openvpn-plugin-auth-pam.so; do
+        [ -f "$p" ] && cp "$p" /usr/lib/openvpn/openvpn-plugin-auth-pam.so && break
+    done
+    [ -f /etc/default/openvpn ] && sed -i 's/#AUTOSTART="all"/AUTOSTART="all"/g' /etc/default/openvpn
+
+    # Konfigurasi server (cipher AES supaya jalan di OpenSSL 3 / OpenVPN 2.6)
+    for proto in tcp udp; do
+        if [ $proto = tcp ]; then port=1194; net=10.6.0.0; else port=2200; net=10.7.0.0; fi
+        cat > $SRV_DIR/server-$proto.conf <<EOF
+port $port
+proto $proto
+dev tun
+ca ca.crt
+cert server.crt
+key server.key
+dh none
+ecdh-curve prime256v1
+plugin /usr/lib/openvpn/openvpn-plugin-auth-pam.so login
+verify-client-cert none
+username-as-common-name
+server $net 255.255.255.0
+ifconfig-pool-persist ipp-$proto.txt
+push "redirect-gateway def1 bypass-dhcp"
+push "dhcp-option DNS 8.8.8.8"
+push "dhcp-option DNS 8.8.4.4"
+keepalive 5 30
+cipher AES-256-CBC
+ncp-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-256-CBC:AES-128-CBC
+comp-lzo
+persist-key
+persist-tun
+status openvpn-$proto.log
+verb 3
+EOF
+    done
+    echo "explicit-exit-notify" >> $SRV_DIR/server-udp.conf
+
+    systemctl daemon-reload
+    systemctl enable openvpn-server@server-tcp openvpn-server@server-udp >/dev/null 2>&1
+    systemctl restart openvpn-server@server-tcp openvpn-server@server-udp
 }
+
 function make_follow() {
-echo 1 > /proc/sys/net/ipv4/ip_forward
-sed -i 's/#net.ipv4.ip_forward=1/net.ipv4.ip_forward=1/g' /etc/sysctl.conf
-cat > /etc/openvpn/tcp.ovpn <<-END
+    echo 1 > /proc/sys/net/ipv4/ip_forward
+    sed -i 's/#net.ipv4.ip_forward=1/net.ipv4.ip_forward=1/g' /etc/sysctl.conf
+
+    # nama:proto:port
+    for item in tcp:tcp:1194 udp:udp:2200 ws-ssl:tcp:443 ssl:tcp:443; do
+        IFS=: read -r name proto port <<<"$item"
+        cat > $OVPN_DIR/$name.ovpn <<EOF
 client
 dev tun
-proto tcp
-remote xxxxxxxxx 1194
+proto $proto
+remote xxxxxxxxx $port
 resolv-retry infinite
 route-method exe
 nobind
 persist-key
 persist-tun
 auth-user-pass
+cipher AES-256-CBC
 comp-lzo
 verb 3
-END
-sed -i $MYIP2 /etc/openvpn/tcp.ovpn;
-cat > /etc/openvpn/udp.ovpn <<-END
-client
-dev tun
-proto udp
-remote xxxxxxxxx 2200
-resolv-retry infinite
-route-method exe
-nobind
-persist-key
-persist-tun
-auth-user-pass
-comp-lzo
-verb 3
-END
-sed -i $MYIP2 /etc/openvpn/udp.ovpn;
-cat > /etc/openvpn/ws-ssl.ovpn <<-END
-client
-dev tun
-proto tcp
-remote xxxxxxxxx 443
-resolv-retry infinite
-route-method exe
-nobind
-persist-key
-persist-tun
-auth-user-pass
-comp-lzo
-verb 3
-END
-sed -i $MYIP2 /etc/openvpn/ws-ssl.ovpn;
-cat > /etc/openvpn/ssl.ovpn <<-END
-client
-dev tun
-proto tcp
-remote xxxxxxxxx 443
-resolv-retry infinite
-route-method exe
-nobind
-persist-key
-persist-tun
-auth-user-pass
-comp-lzo
-verb 3
-END
-sed -i $MYIP2 /etc/openvpn/ssl.ovpn;
+EOF
+        sed -i "$MYIP2" $OVPN_DIR/$name.ovpn
+    done
 }
+
 function cert_ovpn() {
-echo '<ca>' >> /etc/openvpn/tcp.ovpn
-cat /etc/openvpn/server/ca.crt >> /etc/openvpn/tcp.ovpn
-echo '</ca>' >> /etc/openvpn/tcp.ovpn
-cp /etc/openvpn/tcp.ovpn /var/www/html/tcp.ovpn
-echo '<ca>' >> /etc/openvpn/udp.ovpn
-cat /etc/openvpn/server/ca.crt >> /etc/openvpn/udp.ovpn
-echo '</ca>' >> /etc/openvpn/udp.ovpn
-cp /etc/openvpn/udp.ovpn /var/www/html/udp.ovpn
-echo '<ca>' >> /etc/openvpn/ws-ssl.ovpn
-cat /etc/openvpn/server/ca.crt >> /etc/openvpn/ws-ssl.ovpn
-echo '</ca>' >> /etc/openvpn/ws-ssl.ovpn
-cp /etc/openvpn/ws-ssl.ovpn /var/www/html/ws-ssl.ovpn
-echo '</ca>' >> /etc/openvpn/ssl.ovpn
-cp /etc/openvpn/ws-ssl.ovpn /var/www/html/ssl.ovpn
-cd /var/www/html/
-zip Kyt-Project.zip tcp.ovpn udp.ovpn ssl.ovpn ws-ssl.ovpn > /dev/null 2>&1
-cd
-cat <<'mySiteOvpn' > /var/www/html/index.html
+    mkdir -p /var/www/html
+    for name in tcp udp ws-ssl ssl; do
+        {
+            echo '<ca>'
+            cat $SRV_DIR/ca.crt
+            echo '</ca>'
+        } >> $OVPN_DIR/$name.ovpn
+        cp $OVPN_DIR/$name.ovpn /var/www/html/$name.ovpn
+    done
+    cd /var/www/html/ && zip -q Kyt-Project.zip tcp.ovpn udp.ovpn ssl.ovpn ws-ssl.ovpn
+    cd /root || cd /
+    cat <<'mySiteOvpn' > /var/www/html/index.html
 <!DOCTYPE html>
 <html lang="en">
 <!-- Simple OVPN Download site -->
@@ -115,16 +152,20 @@ cat <<'mySiteOvpn' > /var/www/html/index.html
 <li class="list-group-item justify-content-between align-items-center" style="margin-bottom:1em;"><p> ALL.zip <span class="badge light-blue darken-4">Android/iOS/PC/Modem</span><br /><small></small></p><a class="btn btn-outline-success waves-effect btn-sm" href="https://IP-ADDRESSS:81/Kyt-Project.zip" style="float:right;"><i class="fa fa-download"></i> Download</a></li>
 </ul></div></div></div></div></body></html>
 mySiteOvpn
-sed -i "s|IP-ADDRESSS|$(curl -sS ifconfig.me)|g" /var/www/html/index.html
+    sed -i "s|IP-ADDRESSS|$(curl -sS ifconfig.me)|g" /var/www/html/index.html
 }
+
 function install_ovpn() {
-ovpn_install
-config_easy
-make_follow
-make_follow
-cert_ovpn
-systemctl enable openvpn
-systemctl start openvpn
-/etc/init.d/openvpn restart
+    ovpn_install
+    config_easy
+    make_follow
+    cert_ovpn
+    systemctl enable openvpn >/dev/null 2>&1
+    systemctl restart openvpn >/dev/null 2>&1
+    echo "Sertifikat server berlaku sampai: $(openssl x509 -in $SRV_DIR/server.crt -noout -enddate | cut -d= -f2)"
 }
-install_ovpn
+
+# Hanya jalankan install kalau file ini dieksekusi langsung (bukan di-source)
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+    install_ovpn
+fi
