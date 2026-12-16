@@ -272,6 +272,21 @@ function patch_haproxy_openvpn() {
 # Aman: idempoten, divalidasi (nginx -t) pada config LIVE setelah di-backup & otomatis di-rollback kalau gagal.
 NGINX_XRAY_CONF=${NGINX_XRAY_CONF:-/etc/nginx/conf.d/xray.conf}
 
+# Tuning OpenVPN TCP (kecepatan download): tcp-nodelay + buffer socket diserahkan ke OS (auto-tuning).
+# Idempoten: tidak menambah dobel; restart hanya kalau ada yang diubah.
+function tune_openvpn_tcp() {
+    local c=$SRV_DIR/server-tcp.conf
+    [ -f "$c" ] || c=/etc/openvpn/server/server-tcp.conf
+    [ -f "$c" ] || return 0
+    if grep -q '^tcp-nodelay' "$c"; then return 0; fi
+    cp -a "$c" "$c.bak.tune"
+    printf 'tcp-nodelay\nsndbuf 0\nrcvbuf 0\npush "sndbuf 0"\npush "rcvbuf 0"\n' >> "$c"
+    systemctl restart openvpn-server@server-tcp >/dev/null 2>&1
+    sleep 2
+    if systemctl is-active --quiet openvpn-server@server-tcp; then echo "openvpn: tuning TCP dipasang"
+    else cp -a "$c.bak.tune" "$c"; systemctl restart openvpn-server@server-tcp >/dev/null 2>&1; echo "openvpn: tuning gagal -> dikembalikan"; fi
+}
+
 # Gerbang /ovpn: binary "ws" (port 10012) tidak meneruskan paket OpenVPN (hanya membalas 101 lalu diam),
 # jadi /ovpn memakai gerbang kecil sendiri (Fls/ovpn-ws.py): balas 101, lalu pipa mentah ke OpenVPN 1194.
 function install_ovpn_gateway() {
@@ -382,6 +397,7 @@ function install_ovpn() {
     setup_nat
     patch_haproxy_openvpn || echo "PERINGATAN: routing OpenVPN di haproxy gagal dipasang (lihat pesan di atas)"
     install_ovpn_gateway || echo "PERINGATAN: gerbang /ovpn gagal dipasang"
+    tune_openvpn_tcp
     patch_nginx_ovpn || echo "PERINGATAN: jalur /ovpn di nginx gagal dipasang (lihat pesan di atas)"
     systemctl enable openvpn >/dev/null 2>&1
     systemctl restart openvpn >/dev/null 2>&1
@@ -394,7 +410,7 @@ function install_ovpn() {
 #                                 (tidak menyentuh sertifikat/akun OpenVPN)
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     case "$1" in
-        fix) setup_nat; patch_haproxy_openvpn; install_ovpn_gateway; patch_nginx_ovpn ;;
+        fix) setup_nat; patch_haproxy_openvpn; install_ovpn_gateway; patch_nginx_ovpn; tune_openvpn_tcp ;;
         *)   install_ovpn ;;
     esac
 fi
