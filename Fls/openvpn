@@ -265,6 +265,68 @@ function patch_haproxy_openvpn() {
     fi
 }
 
+# Jalur OpenVPN lewat payload HTTP/WebSocket. Tanpa ini, payload "Upgrade: websocket" selalu berakhir di SSH
+# (nginx 1010 "location ~ /" -> ws 10015 -> Dropbear) dan OpenVPN gagal dengan TCP_SIZE_ERROR. Fungsi ini
+# menambah "location ~ /ovpn" -> ws 10012 -> OpenVPN 1194 (listener 10012 sudah ada di Cfg/tun.conf).
+# Klien: payload pakai path /ovpn, mis. "GET /ovpn HTTP/1.1[crlf]Host: [host][crlf]Upgrade: websocket[crlf][crlf]".
+# Aman: idempoten, divalidasi (nginx -t) pada config LIVE setelah di-backup & otomatis di-rollback kalau gagal.
+NGINX_XRAY_CONF=${NGINX_XRAY_CONF:-/etc/nginx/conf.d/xray.conf}
+function patch_nginx_ovpn() {
+    local cfg="$NGINX_XRAY_CONF" tmp add
+    if [ ! -f "$cfg" ] || ! command -v nginx >/dev/null 2>&1; then
+        echo "nginx: $cfg tidak ada -> lewati jalur payload OpenVPN"
+        return 0
+    fi
+    if grep -q 'location ~ /ovpn' "$cfg"; then
+        echo "nginx: jalur /ovpn sudah ada"
+        return 0
+    fi
+    if ! grep -q '^[[:space:]]*location ~ / {[[:space:]]*$' "$cfg"; then
+        echo "nginx: struktur xray.conf tidak dikenali (titik sisip tidak ada) -> TIDAK diubah"
+        return 0
+    fi
+    tmp=$(mktemp); add=$(mktemp)
+    cat > "$add" <<'NGX'
+    # OpenVPN lewat payload (WebSocket): path /ovpn -> ws 10012 -> OpenVPN 1194
+    location ~ /ovpn {
+    add_header X-HTTP-LEVEL-HEADER 1;
+    add_header X-ANOTHER-HTTP-LEVEL-HEADER 1;
+    add_header X-SERVER-LEVEL-HEADER 1;
+    add_header X-LOCATION-LEVEL-HEADER 1;
+    proxy_headers_hash_max_size 512;
+    proxy_headers_hash_bucket_size 128;
+    proxy_http_version 1.1;
+    proxy_redirect off;
+    proxy_pass http://127.0.0.1:10012;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $http_x_forwarded_for;
+    proxy_set_header X-Forwarded-For $http_x_forwarded_for;
+  }
+NGX
+    # Sisipkan tepat SEBELUM "location ~ / {" PERTAMA (server 1010); regex location dicocokkan berurutan.
+    awk -v addfile="$add" '
+        BEGIN { while ((getline l < addfile) > 0) blk = blk l "\n" }
+        !done && /^[ \t]*location ~ \/ \{[ \t]*$/ { printf "%s", blk; done = 1 }
+        { print }' "$cfg" > "$tmp"
+    rm -f "$add"
+    cp -a "$cfg" "$cfg.bak.ovpn"
+    cp "$tmp" "$cfg"; rm -f "$tmp"
+    if nginx -t >/dev/null 2>&1; then
+        if systemctl reload nginx 2>/dev/null; then
+            echo "nginx: jalur /ovpn dipasang & di-reload (backup: $cfg.bak.ovpn)"
+        else
+            echo "nginx: config valid & terpasang, tapi reload gagal -> jalankan: systemctl reload nginx"
+        fi
+    else
+        cp -a "$cfg.bak.ovpn" "$cfg"
+        echo "nginx: perubahan tidak valid menurut 'nginx -t' -> DIKEMBALIKAN"
+        nginx -t 2>&1 | sed 's/^/    /' | head -5
+        return 1
+    fi
+}
+
 function install_ovpn() {
     ovpn_install
     config_easy
@@ -272,6 +334,7 @@ function install_ovpn() {
     cert_ovpn
     setup_nat
     patch_haproxy_openvpn || echo "PERINGATAN: routing OpenVPN di haproxy gagal dipasang (lihat pesan di atas)"
+    patch_nginx_ovpn || echo "PERINGATAN: jalur /ovpn di nginx gagal dipasang (lihat pesan di atas)"
     systemctl enable openvpn >/dev/null 2>&1
     systemctl restart openvpn >/dev/null 2>&1
     echo "Sertifikat server berlaku sampai: $(openssl x509 -in $SRV_DIR/server.crt -noout -enddate | cut -d= -f2)"
@@ -279,11 +342,11 @@ function install_ovpn() {
 
 # Hanya jalankan install kalau file ini dieksekusi langsung (bukan di-source)
 # Pemakaian:  ./openvpn        -> install penuh (sertifikat BARU / perpanjang)
-#             ./openvpn fix    -> HANYA pasang NAT + routing haproxy di server yang sudah jalan
+#             ./openvpn fix    -> HANYA pasang NAT + routing haproxy + jalur /ovpn nginx di server yang sudah jalan
 #                                 (tidak menyentuh sertifikat/akun OpenVPN)
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     case "$1" in
-        fix) setup_nat; patch_haproxy_openvpn ;;
+        fix) setup_nat; patch_haproxy_openvpn; patch_nginx_ovpn ;;
         *)   install_ovpn ;;
     esac
 fi
