@@ -1,18 +1,12 @@
 #!/bin/bash
-# OpenVPN installer (SuryaVPN) - sertifikat dibuat BARU di server ini.
-# Tidak lagi mengunduh vpn.zip pihak ketiga (sertifikatnya kedaluwarsa
-# dan CA key-nya publik). Menjalankan ulang script ini = perpanjang sertifikat.
 export DEBIAN_FRONTEND=noninteractive
 
-CERT_DAYS=3650                      # masa berlaku CA & server cert (10 tahun)
+CERT_DAYS=3650
 REPO="https://raw.githubusercontent.com/Sotgen/suryafebri/main/"
-# LEGACY_CA=1 : pakai CA lama (dari Vpn/vpn.zip) supaya file .ovpn lama tetap jalan.
-#               CA lama kuncinya publik di GitHub -> kurang aman.
-# LEGACY_CA=0 : buat CA baru (lebih aman, tapi semua user wajib unduh ulang .ovpn).
 LEGACY_CA=${LEGACY_CA:-1}
-VPNZIP=${VPNZIP:-}                  # opsional: path lokal vpn.zip (untuk tes)
-NET_TCP=10.6.0.0                    # subnet klien OpenVPN TCP (server-tcp.conf DAN aturan NAT)
-NET_UDP=10.7.0.0                    # subnet klien OpenVPN UDP
+VPNZIP=${VPNZIP:-}
+NET_TCP=10.6.0.0
+NET_UDP=10.7.0.0
 HAPROXY_CFG=${HAPROXY_CFG:-/etc/haproxy/haproxy.cfg}
 OVPN_DIR=/etc/openvpn
 SRV_DIR=$OVPN_DIR/server
@@ -22,7 +16,6 @@ domain=$(cat /root/domain 2>/dev/null)
 [ -z "$domain" ] && domain=$MYIP
 MYIP2="s/xxxxxxxxx/$domain/g"
 
-# Ambil CA lama dari vpn.zip repo sendiri. Return 0 kalau CA valid & key cocok.
 function get_legacy_ca() {
     local t=/tmp/legacyca.$$ z=${VPNZIP:-$t/vpn.zip}
     mkdir -p $t
@@ -37,13 +30,11 @@ function get_legacy_ca() {
     rm -rf $t; return 1
 }
 
-# Buat CA + sertifikat server memakai openssl langsung (tanpa easy-rsa)
 function make_pki() {
     local d=$1 host=$2
     mkdir -p "$d"
     cd "$d" || return 1
 
-    # CA: lama (kompatibel .ovpn lama) atau baru
     if [ "$LEGACY_CA" = 1 ] && get_legacy_ca; then
         echo "Memakai CA lama -> file .ovpn lama tetap bisa dipakai"
     else
@@ -55,7 +46,6 @@ function make_pki() {
             -addext "keyUsage=critical,keyCertSign,cRLSign" 2>/dev/null
     fi
 
-    # Server cert
     openssl genrsa -out server.key 2048 2>/dev/null
     openssl req -new -key server.key -out server.csr -subj "/CN=$host" 2>/dev/null
     cat > server.ext <<EOF
@@ -72,7 +62,6 @@ EOF
     chmod 600 ca.key server.key
     chmod 644 ca.crt server.crt
 
-    # Verifikasi: kalau gagal, hentikan
     openssl verify -CAfile ca.crt server.crt >/dev/null 2>&1 || {
         echo "GAGAL membuat sertifikat OpenVPN"; return 1; }
 }
@@ -94,7 +83,6 @@ function config_easy() {
     done
     [ -f /etc/default/openvpn ] && sed -i 's/#AUTOSTART="all"/AUTOSTART="all"/g' /etc/default/openvpn
 
-    # Konfigurasi server (cipher AES supaya jalan di OpenSSL 3 / OpenVPN 2.6)
     for proto in tcp udp; do
         if [ $proto = tcp ]; then port=1194; net=$NET_TCP; else port=2200; net=$NET_UDP; fi
         cat > $SRV_DIR/server-$proto.conf <<EOF
@@ -135,7 +123,6 @@ function make_follow() {
     echo 1 > /proc/sys/net/ipv4/ip_forward
     sed -i 's/#net.ipv4.ip_forward=1/net.ipv4.ip_forward=1/g' /etc/sysctl.conf
 
-    # nama:proto:port
     for item in tcp:tcp:1194 udp:udp:2200 ws-ssl:tcp:443 ssl:tcp:443; do
         IFS=: read -r name proto port <<<"$item"
         cat > $OVPN_DIR/$name.ovpn <<EOF
@@ -184,9 +171,6 @@ mySiteOvpn
     sed -i "s|IP-ADDRESSS|$(curl -sS ifconfig.me)|g" /var/www/html/index.html
 }
 
-# NAT untuk subnet OpenVPN. Tanpa MASQUERADE klien bisa tersambung tapi internet mati (paket tidak punya
-# jalan keluar). Idempoten (-C sebelum -A). Disimpan lewat netfilter-persistent, sama seperti aturan VPN
-# lain di repo ini (/etc/iptables/rules.v4; lihat juga Fls/ipserver).
 function setup_nat() {
     local IF net
     IF=$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}')
@@ -206,12 +190,6 @@ function setup_nat() {
     fi
 }
 
-# Routing OpenVPN di haproxy (443 dll). Haproxy melepas TLS lalu menaruh semua yang tidak dikenali ke
-# Dropbear (SSH), sehingga OpenVPN-over-SSL ikut ke SSH dan gagal (TCP_SIZE_ERROR di klien). Aturan ini
-# mengenali paket pertama klien OpenVPN TCP (byte0 = 00, byte2 = 38/50 = opcode hard reset) dan
-# mengarahkannya ke 127.0.0.1:1194. Template baru (Cfg/haproxy.cfg) sudah memuatnya; fungsi ini untuk
-# server lama. Aman: idempoten, divalidasi (haproxy -c) pada SALINAN dulu, file asli di-backup, haproxy
-# hanya di-reload kalau valid. Struktur haproxy.cfg tidak dikenali -> tidak ada yang diubah.
 function patch_haproxy_openvpn() {
     local cfg="$HAPROXY_CFG" tmp add has_rule=0 has_backend=0
     if [ ! -f "$cfg" ] || ! command -v haproxy >/dev/null 2>&1; then
@@ -265,11 +243,6 @@ function patch_haproxy_openvpn() {
     fi
 }
 
-# Jalur OpenVPN lewat payload HTTP/WebSocket. Tanpa ini, payload "Upgrade: websocket" selalu berakhir di SSH
-# (nginx 1010 "location ~ /" -> ws 10015 -> Dropbear) dan OpenVPN gagal dengan TCP_SIZE_ERROR. Fungsi ini
-# menambah "location ~ /ovpn" -> ws 10012 -> OpenVPN 1194 (listener 10012 sudah ada di Cfg/tun.conf).
-# Klien: payload pakai path /ovpn, mis. "GET /ovpn HTTP/1.1[crlf]Host: [host][crlf]Upgrade: websocket[crlf][crlf]".
-# Aman: idempoten, divalidasi (nginx -t) pada config LIVE setelah di-backup & otomatis di-rollback kalau gagal.
 NGINX_XRAY_CONF=${NGINX_XRAY_CONF:-/etc/nginx/conf.d/xray.conf}
 
 function tune_openvpn_tcp() {
@@ -344,7 +317,6 @@ function patch_nginx_ovpn() {
     fi
     tmp=$(mktemp); add=$(mktemp)
     cat > "$add" <<'NGX'
-    # OpenVPN lewat payload (WebSocket): path /ovpn -> ovpn-ws 10013 -> OpenVPN 1194
     location ~ /ovpn {
     add_header X-HTTP-LEVEL-HEADER 1;
     add_header X-ANOTHER-HTTP-LEVEL-HEADER 1;
@@ -362,7 +334,6 @@ function patch_nginx_ovpn() {
     proxy_set_header X-Forwarded-For $http_x_forwarded_for;
   }
 NGX
-    # Sisipkan tepat SEBELUM "location ~ / {" PERTAMA (server 1010); regex location dicocokkan berurutan.
     awk -v addfile="$add" '
         BEGIN { while ((getline l < addfile) > 0) blk = blk l "\n" }
         !done && /^[ \t]*location ~ \/ \{[ \t]*$/ { printf "%s", blk; done = 1 }
@@ -399,10 +370,6 @@ function install_ovpn() {
     echo "Sertifikat server berlaku sampai: $(openssl x509 -in $SRV_DIR/server.crt -noout -enddate | cut -d= -f2)"
 }
 
-# Hanya jalankan install kalau file ini dieksekusi langsung (bukan di-source)
-# Pemakaian:  ./openvpn        -> install penuh (sertifikat BARU / perpanjang)
-#             ./openvpn fix    -> HANYA pasang NAT + routing haproxy + jalur /ovpn nginx di server yang sudah jalan
-#                                 (tidak menyentuh sertifikat/akun OpenVPN)
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     case "$1" in
         fix) setup_nat; patch_haproxy_openvpn; install_ovpn_gateway; patch_nginx_ovpn; tune_openvpn_tcp ;;
