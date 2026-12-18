@@ -272,8 +272,6 @@ function patch_haproxy_openvpn() {
 # Aman: idempoten, divalidasi (nginx -t) pada config LIVE setelah di-backup & otomatis di-rollback kalau gagal.
 NGINX_XRAY_CONF=${NGINX_XRAY_CONF:-/etc/nginx/conf.d/xray.conf}
 
-# Tuning OpenVPN TCP (kecepatan download): tcp-nodelay + buffer socket diserahkan ke OS (auto-tuning).
-# Idempoten: tidak menambah dobel; restart hanya kalau ada yang diubah.
 function tune_openvpn_tcp() {
     local c=$SRV_DIR/server-tcp.conf
     [ -f "$c" ] || c=/etc/openvpn/server/server-tcp.conf
@@ -287,8 +285,6 @@ function tune_openvpn_tcp() {
     else cp -a "$c.bak.tune" "$c"; systemctl restart openvpn-server@server-tcp >/dev/null 2>&1; echo "openvpn: tuning gagal -> dikembalikan"; fi
 }
 
-# Gerbang /ovpn: binary "ws" (port 10012) tidak meneruskan paket OpenVPN (hanya membalas 101 lalu diam),
-# jadi /ovpn memakai gerbang kecil sendiri (Fls/ovpn-ws.py): balas 101, lalu pipa mentah ke OpenVPN 1194.
 function install_ovpn_gateway() {
     local here; here=$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)
     if [ -f "$here/../Fls/ovpn-ws.py" ]; then cp "$here/../Fls/ovpn-ws.py" /usr/local/bin/ovpn-ws.py
@@ -315,7 +311,6 @@ UNIT
     echo "ovpn-ws: gerbang /ovpn aktif di 127.0.0.1:10013"
 }
 
-# Server lama yang sudah punya "location ~ /ovpn" -> 10012: pindahkan ke 10013 (idempoten, ada backup & rollback).
 function repoint_nginx_ovpn() {
     local cfg="$NGINX_XRAY_CONF"
     [ -f "$cfg" ] || return 0
