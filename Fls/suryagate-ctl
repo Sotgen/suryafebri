@@ -1,20 +1,4 @@
 #!/usr/bin/env bash
-# suryagate-ctl -- kendali gerbang alwachek (akun SSH bawaan SuryaTunnel).
-# alwachek TERPISAH dari suryaperif SlowDNS (kunci sendiri), jadi pelanggan SlowDNS tidak terpengaruh.
-#
-#   suryagate-ctl provision      pasang komponen (tanpa mengaktifkan; dipanggil setup.sh)
-#   suryagate-ctl genkey         BUAT pasangan kunci alwachek baru (public disimpan, private ditampilkan sekali)
-#   suryagate-ctl setkey HEX64   simpan public key alwachek yang sudah ada
-#   suryagate-ctl on             HIDUPKAN penguncian: akun group stbuiltin hanya jalan di SuryaTunnel
-#   suryagate-ctl off            MATIKAN penguncian: akun stbuiltin jalan di aplikasi mana pun
-#   suryagate-ctl status
-#   suryagate-ctl debug on|off   log rinci tiap koneksi gerbang (diagnosa; lihat: journalctl -u suryagate-ws -u suryagate-ssh)
-#   suryagate-ctl update         unduh biner terbaru dari Release repo suryagate (URL di /etc/suryagate/url)
-#
-# Pelanggan biasa (bukan group stbuiltin) tidak terpengaruh, ON maupun OFF.
-# Alur ON: HAProxy/WS -> suryagate (127.0.0.1:2200/2201)
-#            bukti sah   -> sshd-builtin (127.0.0.1:2290, hanya stbuiltin)
-#            tanpa bukti -> sshd:22 / Dropbear:143, yang menolak stbuiltin
 set -uo pipefail
 
 BIN=/usr/local/sbin/suryagate
@@ -48,7 +32,6 @@ provision() {
   getent group "$GROUP" >/dev/null || groupadd "$GROUP"
   printf '#!/bin/sh\nexit 1\n' > "$NOSHELL"; chmod 0755 "$NOSHELL"
 
-  # sshd khusus akun bawaan (hanya 127.0.0.1:2290)
   {
     echo "Port 2290"
     echo "ListenAddress 127.0.0.1"
@@ -90,7 +73,6 @@ LimitNOFILE=65535
 WantedBy=multi-user.target
 UNIT
 
-  # gerbang: ke sshd:22 (HAProxy) dan ke Dropbear:143 (WebSocket)
   for spec in "ssh:2200:127.0.0.1:22" "ws:2201:127.0.0.1:143"; do
     IFS=: read -r name port dhost dport <<<"$spec"
     cat > "/etc/systemd/system/suryagate-$name.service" <<UNIT
@@ -110,8 +92,6 @@ WantedBy=multi-user.target
 UNIT
   done
 
-  # HANYA user suryagate yang boleh konek ke 127.0.0.1:2290. Tanpa ini, proses lain di VPS
-  # (WS "X-Real-Host: 127.0.0.1:2290", Xray freedom, squid, dst.) bisa melewati gerbang.
   cat > /usr/local/sbin/suryagate-fw <<'FW'
 #!/bin/sh
 U=$(id -u suryagate)
@@ -135,10 +115,8 @@ ExecStart=/usr/local/sbin/suryagate-fw
 WantedBy=multi-user.target
 UNIT
 
-  # pembuat akun bawaan
   cat > /usr/local/sbin/st-addaccount <<'ADD'
 #!/bin/sh
-# st-addaccount NAMA PASSWORD HARI -- akun SSH bawaan SuryaTunnel (group stbuiltin)
 [ $# -eq 3 ] || { echo "pakai: st-addaccount NAMA PASSWORD HARI" >&2; exit 1; }
 U="$1"; P="$2"; D="$3"
 case "$U" in *[!a-zA-Z0-9_]*|"") echo "nama hanya huruf/angka/_" >&2; exit 1;; esac
@@ -155,9 +133,7 @@ ADD
   chmod 0755 /usr/local/sbin/st-addaccount
 
   systemctl daemon-reload
-  # keadaan awal = MATI (tidak mengubah apa pun pada layanan yang sudah berjalan)
   if [ -f "$STATE" ]; then enable_gate; else
-    # akun stbuiltin tetap bisa dipakai di mana saja selama gerbang OFF
     grep -qx "$NOSHELL" /etc/shells || echo "$NOSHELL" >> /etc/shells
   fi
   say "suryagate terpasang. Status: $( [ -f "$STATE" ] && echo ON || echo OFF )"
@@ -180,7 +156,6 @@ enable_gate() {
   [ -s "$KEY" ] || fail "public key alwachek belum ada (suryagate-ctl genkey, atau setkey HEX64)"
   [ -f /etc/systemd/system/suryagate-ssh.service ] || provision
 
-  # 1) sshd biasa menolak group stbuiltin; Dropbear menolak karena shell tidak ada di /etc/shells
   backup_once "$SSHD_MAIN"
   if ! grep -q '^DenyGroups .*\bstbuiltin\b' "$SSHD_MAIN"; then
     if grep -q '^Port 22$' "$SSHD_MAIN"; then
@@ -194,14 +169,12 @@ enable_gate() {
   fi
   sed -i "\#^$NOSHELL\$#d" /etc/shells
 
-  # 2) nyalakan layanan
   systemctl enable --now $SERVICES >/dev/null 2>&1
   systemctl restart suryagate-ssh suryagate-ws >/dev/null 2>&1
   sleep 1
   systemctl is-active --quiet suryagate-ssh && systemctl is-active --quiet suryagate-ws \
     || { disable_gate >/dev/null 2>&1; fail "gerbang gagal jalan (cek: journalctl -u suryagate-ssh)"; }
 
-  # 3) arahkan jalur masuk ke gerbang
   if [ -f "$HAPROXY_CFG" ]; then
     backup_once "$HAPROXY_CFG"
     sed -i 's#server dropbear_server 127.0.0.1:22 check#server dropbear_server 127.0.0.1:2200 check#' "$HAPROXY_CFG"
@@ -219,15 +192,12 @@ enable_gate() {
 
 disable_gate() {
   need_root
-  # 1) kembalikan jalur masuk dulu, supaya tidak ada koneksi yang menuju gerbang yang sudah mati
   [ -f "$HAPROXY_CFG" ] && sed -i 's#server dropbear_server 127.0.0.1:2200 check#server dropbear_server 127.0.0.1:22 check#' "$HAPROXY_CFG"
   [ -f "$WS_CONF" ] && sed -i 's/target_port: 2201/target_port: 143/' "$WS_CONF"
   reload_haproxy; systemctl restart ws 2>/dev/null || true
-  # 2) akun stbuiltin boleh login di mana saja lagi
   sed -i '/^DenyGroups stbuiltin$/d' "$SSHD_MAIN"
   grep -qx "$NOSHELL" /etc/shells || echo "$NOSHELL" >> /etc/shells
   reload_ssh
-  # 3) matikan gerbang + sshd-builtin
   systemctl disable --now suryagate-ssh suryagate-ws sshd-builtin suryagate-fw >/dev/null 2>&1
   iptables -D OUTPUT -o lo -p tcp --dport 2290 -m owner ! --uid-owner "$(id -u suryagate 2>/dev/null || echo 0)" -j REJECT 2>/dev/null
   iptables -D INPUT ! -i lo -p tcp --dport 2290 -j DROP 2>/dev/null
@@ -239,11 +209,47 @@ status() {
   local st=OFF; [ -f "$STATE" ] && st=ON
   say "Penguncian akun SuryaTunnel : $st"
   say "Biner suryagate             : $([ -x "$BIN" ] && echo terpasang || echo BELUM ADA)"
-  say "Public key alwachek           : $([ -s "$KEY" ] && echo terisi || echo BELUM DIISI)"
+  say "Public key alwachek           : $([ -s "$KEY" ] && echo "terisi ($(tr -d '[:space:]' < "$KEY" | sed 's/^\(.\{8\}\).*\(.\{8\}\)$/\1...\2/'))" || echo BELUM DIISI)"
   for s in suryagate-ssh suryagate-ws sshd-builtin; do
     say "$(printf '%-28s' "$s") : $(systemctl is-active "$s" 2>/dev/null)"
   done
   say "Akun bawaan (stbuiltin)     : $(getent group $GROUP | awk -F: '{print ($4==""?0:split($4,a,","))}')"
+}
+
+showkey() {
+  local k=""; [ -s "$KEY" ] && k="$(tr -d '[:space:]' < "$KEY")"
+  if [ -z "$k" ]; then
+    say "Public key app : BELUM DIISI"
+    say "Isi lewat: suryagate-ctl genkey  atau  suryagate-ctl setkey HEX64"
+    return 1
+  fi
+  local valid="valid (64 hex)"
+  [[ "$k" =~ ^[0-9a-f]{64}$ ]] || valid="TIDAK VALID (harus 64 karakter hex, sekarang ${#k})"
+  say "Public key app : $k"
+  say "Format         : $valid"
+  say "Sidik singkat  : ${k:0:8}...${k: -8}"
+  say "File           : $KEY"
+  say "Diubah         : $(date -d "@$(stat -c %Y "$KEY")" '+%Y-%m-%d %H:%M:%S')"
+  if [ -f "$STATE" ]; then
+    say "Penguncian     : ON"
+    local u t_key t_svc
+    t_key="$(stat -c %Y "$KEY" 2>/dev/null || echo 0)"
+    for u in suryagate-ssh suryagate-ws; do
+      if systemctl is-active --quiet "$u" 2>/dev/null; then
+        t_svc="$(date -d "$(systemctl show -p ActiveEnterTimestamp --value "$u")" +%s 2>/dev/null || echo 0)"
+        if [ "$t_svc" -ge "$t_key" ]; then
+          say "$(printf '%-14s' "$u") : AKTIF, memakai key di atas"
+        else
+          say "$(printf '%-14s' "$u") : jalan, tapi belum memuat key terbaru (restart: systemctl restart $u)"
+        fi
+      else
+        say "$(printf '%-14s' "$u") : MATI"
+      fi
+    done
+  else
+    say "Penguncian     : OFF (key tersimpan, belum dipakai gerbang)"
+  fi
+  return 0
 }
 
 genkey() {
@@ -303,9 +309,10 @@ case "${1:-}" in
   update)    update ;;
   provision) provision ;;
   genkey)    genkey ;;
+  showkey|pubkey) showkey ;;
   setkey)    setkey "${2:-}" ;;
   on)        enable_gate && say "Penguncian AKTIF: akun stbuiltin hanya jalan di SuryaTunnel." ;;
   off)       disable_gate && say "Penguncian MATI: akun stbuiltin jalan di aplikasi mana pun." ;;
   status)    status ;;
-  *) echo "pakai: suryagate-ctl provision|genkey|setkey HEX64|on|off|status|update|debug on|off"; exit 1 ;;
+  *) echo "pakai: suryagate-ctl provision|genkey|setkey HEX64|showkey|on|off|status|update|debug on|off"; exit 1 ;;
 esac
