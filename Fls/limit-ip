@@ -37,9 +37,9 @@ data=( `ls /etc/kyt/limit/vmess/ip`);
     for user in "${data[@]}"
     do
         iplimit=$(cat /etc/kyt/limit/vmess/ip/$user)
-        ehh=$(cat /var/log/xray/access.log | grep -wE "$user" | cut -d " " -f 3 | sed 's/tcp://g' | cut -d ":" -f 1 | sort | uniq);
-        cekcek=$(echo -e "$ehh" | wc -l);
-        if [[ $cekcek -gt $iplimit ]]; then
+        cekcek=$(xray-login count "$user" 2)
+        if [[ ${iplimit:-0} -gt 0 && $cekcek -gt $iplimit ]]; then echo "$(date '+%F %T') $user $cekcek/$iplimit" >> /var/log/xray/limit-ip.log; fi
+        if [[ -e /etc/xray/limit-aktif && ${iplimit:-0} -gt 0 && $cekcek -gt $iplimit ]]; then
 			uuid=$(grep -E "^},{" "/etc/xray/config.json" |  grep -i '"'"${user}"'"' | cut -d " " -f 2 | cut -d '"' -f 2 | uniq )
 			exp=$(grep -w "^### $user" "/etc/xray/config.json" | cut -d ' ' -f 3 | sort | uniq)
 				sed -i '/#vmess$/a\### '"$user $exp $uuid"'' /etc/xray/.lock.db
@@ -62,9 +62,9 @@ data=( `ls /etc/kyt/limit/vless/ip`);
     for user in "${data[@]}"
     do
         iplimit=$(cat /etc/kyt/limit/vless/ip/$user)
-        ehh=$(cat /var/log/xray/access.log | grep "$user" | cut -d " " -f 3 | sed 's/tcp://g' | cut -d ":" -f 1 | sort | uniq);
-        cekcek=$(echo -e "$ehh" | wc -l);
-        if [[ $cekcek -gt $iplimit ]]; then
+        cekcek=$(xray-login count "$user" 2)
+        if [[ ${iplimit:-0} -gt 0 && $cekcek -gt $iplimit ]]; then echo "$(date '+%F %T') $user $cekcek/$iplimit" >> /var/log/xray/limit-ip.log; fi
+        if [[ -e /etc/xray/limit-aktif && ${iplimit:-0} -gt 0 && $cekcek -gt $iplimit ]]; then
 			uuid=$(grep -E "^},{" "/etc/xray/config.json" |  grep -i '"'"${user}"'"' | cut -d " " -f 2 | cut -d '"' -f 2 | uniq )
 			exp=$(grep -w "^#& $user" "/etc/xray/config.json" | cut -d ' ' -f 3 | sort | uniq)
 				sed -i '/#vless$/a\#& '"$user $exp $uuid"'' /etc/xray/.lock.db
@@ -87,9 +87,9 @@ data=( `ls /etc/kyt/limit/trojan/ip`);
     for user in "${data[@]}"
     do
         iplimit=$(cat /etc/kyt/limit/trojan/ip/$user)
-        ehh=$(cat /var/log/xray/access.log | grep "$user" | cut -d " " -f 3 | sed 's/tcp://g' | cut -d ":" -f 1 | sort | uniq);
-        cekcek=$(echo -e "$ehh" | wc -l);
-        if [[ $cekcek -gt $iplimit ]]; then
+        cekcek=$(xray-login count "$user" 2)
+        if [[ ${iplimit:-0} -gt 0 && $cekcek -gt $iplimit ]]; then echo "$(date '+%F %T') $user $cekcek/$iplimit" >> /var/log/xray/limit-ip.log; fi
+        if [[ -e /etc/xray/limit-aktif && ${iplimit:-0} -gt 0 && $cekcek -gt $iplimit ]]; then
 			uuid=$(grep -E "^},{" "/etc/xray/config.json" |  grep -i '"'"${user}"'"' | cut -d " " -f 2 | cut -d '"' -f 2 | uniq )
 			exp=$(grep -w "^#! $user" "/etc/xray/config.json" | cut -d ' ' -f 3 | sort | uniq)
 				sed -i '/#trojan$/a\#! '"$user $exp $uuid"'' /etc/xray/.lock.db
