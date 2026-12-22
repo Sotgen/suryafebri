@@ -950,7 +950,7 @@ if [ -f ~/.bashrc ]; then
 fi
 fi
 mesg n || true
-welcome
+[ -t 0 ] && menu
 EOF
 
 cat >/etc/cron.d/daily_backup <<END
