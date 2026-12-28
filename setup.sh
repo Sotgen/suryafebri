@@ -765,17 +765,13 @@ function ins_suryagate(){
 clear
 print_install "Memasang gerbang SuryaTunnel (suryagate, default OFF)"
 # Biner dibangun di repo terpisah (workflow release) dan diunduh dari Release "latest".
-# Repo suryagate harus PUBLIK agar VPS bisa mengunduh Release.
+# Repo suryagate boleh privat: suryagate-ctl akan meminta token GitHub.
 SURYAGATE_URL="https://github.com/Deriandri/suryagate/releases/latest/download/suryagate"
 mkdir -p /etc/suryagate; echo "$SURYAGATE_URL" > /etc/suryagate/url
-wget -q -O /usr/local/sbin/suryagate "$SURYAGATE_URL" || rm -f /usr/local/sbin/suryagate
-wget -q -O /usr/local/sbin/suryagate-ctl "${REPO}Fls/suryagate-ctl" || rm -f /usr/local/sbin/suryagate-ctl
-if [ -s /usr/local/sbin/suryagate ] && [ -s /usr/local/sbin/suryagate-ctl ]; then
-chmod +x /usr/local/sbin/suryagate /usr/local/sbin/suryagate-ctl
-/usr/local/sbin/suryagate-ctl provision
-else
-rm -f /usr/local/sbin/suryagate /usr/local/sbin/suryagate-ctl
-echo "suryagate dilewati (Release repo suryagate belum ada; pasang nanti lewat menu Features > 21)"
+wget -q -O /usr/local/sbin/suryagate-ctl "${REPO}Fls/suryagate-ctl" && chmod +x /usr/local/sbin/suryagate-ctl
+# "update" mengunduh biner (minta token bila repo privat) lalu memasang layanannya
+if ! /usr/local/sbin/suryagate-ctl update; then
+echo "suryagate dilewati (pasang nanti lewat menu Features > 23, lalu pilih 7)"
 fi
 print_success "Suryagate"
 }
