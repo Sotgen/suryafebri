@@ -154,6 +154,13 @@ print_install "Memasang SlowDNS Server"
 : "${SLOWDNS_SHA256:=1a2511780a32b2b200956179d9197970a26cc180bdabc269f22b589464b3eda8}"
 : "${SLOWDNS_DIR:=/root/slowdns}"
 : "${SLOWDNS_UPSTREAM:=127.0.0.1:80}"
+# Gerbang SuryaTunnel aktif: tujuan langsung ke sshd/dropbear harus lewat gerbang.
+if [ -f /etc/suryagate/enabled ]; then
+case "$SLOWDNS_UPSTREAM" in
+127.0.0.1:22) SLOWDNS_UPSTREAM=127.0.0.1:2200 ;;
+127.0.0.1:143) SLOWDNS_UPSTREAM=127.0.0.1:2201 ;;
+esac
+fi
 # Domain NS default (tekan Enter di prompt untuk memakainya)
 : "${SLOWDNS_DEFAULT_NS:=dns.suryates.alwaristore.biz.id}"
 # 1 = pakai ulang key lama, 0 = buat key baru (pubkey berubah)
