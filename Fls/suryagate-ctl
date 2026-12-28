@@ -284,14 +284,14 @@ gh_get() {   # $1 token  $2 Accept  $3 url  $4 file tujuan
 download_private() {   # $1 url release  $2 file tujuan
   local url="$1" out="$2" re repo name token="${SURYAGATE_TOKEN:-}" meta code asset
   re='^https://github\.com/([^/]+/[^/]+)/releases/latest/download/([^/?]+)$'
-  [[ "$url" =~ $re ]] || { say "URL bukan Release GitHub: $url" >&2; return 1; }
+  [[ "$url" =~ $re ]] || { say "Alamat unduhan tidak valid." >&2; return 1; }
   repo="${BASH_REMATCH[1]}"; name="${BASH_REMATCH[2]}"
   command -v curl >/dev/null && command -v jq >/dev/null \
     || { say "Butuh curl dan jq (apt install -y curl jq)" >&2; return 1; }
 
   if [ -z "$token" ]; then
-    [ -t 0 ] || { say "Repo privat: jalankan 'suryagate-ctl update' di terminal." >&2; return 1; }
-    say "Repo $repo privat, perlu token GitHub."
+    [ -t 0 ] || { say "Perlu token: jalankan 'suryagate-ctl update' di terminal." >&2; return 1; }
+    say "Perlu token GitHub untuk mengunduh suryagate."
     read -r -s -p "Token GitHub (tidak tampil saat ditempel): " token; echo
   fi
   token="$(printf '%s' "$token" | tr -d '[:space:]')"
@@ -302,7 +302,7 @@ download_private() {   # $1 url release  $2 file tujuan
   case "$code" in
     200) ;;
     401) say "Token salah atau sudah kedaluwarsa." >&2; rm -f "$meta"; return 1 ;;
-    403|404) say "Token tidak punya akses ke $repo, atau Release belum ada." >&2; rm -f "$meta"; return 1 ;;
+    403|404) say "Token tidak punya akses, atau Release belum ada." >&2; rm -f "$meta"; return 1 ;;
     *) say "GitHub API gagal (HTTP ${code:-000})." >&2; rm -f "$meta"; return 1 ;;
   esac
   asset="$(jq -r --arg n "$name" '.assets[] | select(.name == $n) | .url' "$meta" 2>/dev/null)"
