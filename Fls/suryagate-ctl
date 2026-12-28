@@ -274,13 +274,52 @@ genkey() {
   say "Lalu build ulang AAR/APK. Jangan bagikan private key."
 }
 
+# Unduh dari Release repo privat lewat API GitHub. Token tidak disimpan ke disk
+# dan dikirim lewat stdin supaya tidak terlihat di daftar proses.
+gh_get() {   # $1 token  $2 Accept  $3 url  $4 file tujuan
+  printf 'Authorization: Bearer %s\n' "$1" \
+    | curl -sSL -H @- -H "Accept: $2" -o "$4" -w '%{http_code}' "$3" 2>/dev/null
+}
+
+download_private() {   # $1 url release  $2 file tujuan
+  local url="$1" out="$2" re repo name token="${SURYAGATE_TOKEN:-}" meta code asset
+  re='^https://github\.com/([^/]+/[^/]+)/releases/latest/download/([^/?]+)$'
+  [[ "$url" =~ $re ]] || { say "URL bukan Release GitHub: $url" >&2; return 1; }
+  repo="${BASH_REMATCH[1]}"; name="${BASH_REMATCH[2]}"
+  command -v curl >/dev/null && command -v jq >/dev/null \
+    || { say "Butuh curl dan jq (apt install -y curl jq)" >&2; return 1; }
+
+  if [ -z "$token" ]; then
+    [ -t 0 ] || { say "Repo privat: jalankan 'suryagate-ctl update' di terminal." >&2; return 1; }
+    say "Repo $repo privat, perlu token GitHub."
+    read -r -s -p "Token GitHub (tidak tampil saat ditempel): " token; echo
+  fi
+  token="$(printf '%s' "$token" | tr -d '[:space:]')"
+  [ -n "$token" ] || { say "Token kosong." >&2; return 1; }
+
+  meta="$(mktemp)"
+  code="$(gh_get "$token" application/vnd.github+json "https://api.github.com/repos/$repo/releases/latest" "$meta")"
+  case "$code" in
+    200) ;;
+    401) say "Token salah atau sudah kedaluwarsa." >&2; rm -f "$meta"; return 1 ;;
+    403|404) say "Token tidak punya akses ke $repo, atau Release belum ada." >&2; rm -f "$meta"; return 1 ;;
+    *) say "GitHub API gagal (HTTP ${code:-000})." >&2; rm -f "$meta"; return 1 ;;
+  esac
+  asset="$(jq -r --arg n "$name" '.assets[] | select(.name == $n) | .url' "$meta" 2>/dev/null)"
+  rm -f "$meta"
+  [ -n "$asset" ] || { say "File '$name' tidak ada di Release terbaru." >&2; return 1; }
+  code="$(gh_get "$token" application/octet-stream "$asset" "$out")"
+  [ "$code" = "200" ] && [ -s "$out" ] || { say "Unduhan gagal (HTTP ${code:-000})." >&2; return 1; }
+}
+
 update() {
   need_root
   mkdir -p "$DIR"
   local url; url="$(cat "$URL_FILE" 2>/dev/null)"; url="${url:-$DEFAULT_URL}"
   local tmp; tmp="$(mktemp)"
+  # Coba tanpa token dulu (kalau repo publik), baru minta token.
   if ! wget -q -O "$tmp" "$url" || [ ! -s "$tmp" ]; then
-    rm -f "$tmp"; fail "gagal mengunduh biner dari $url (Release belum ada?)"
+    download_private "$url" "$tmp" || { rm -f "$tmp"; fail "gagal mengunduh biner, biner lama tidak diubah"; }
   fi
   chmod 755 "$tmp"; mv "$tmp" "$BIN"; echo "$url" > "$URL_FILE"
   [ -f /etc/systemd/system/suryagate-ssh.service ] || provision
