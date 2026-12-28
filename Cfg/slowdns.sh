@@ -10,6 +10,13 @@ print_install "Memasang SlowDNS Server"
 : "${SLOWDNS_DIR:=/root/slowdns}"
 # Tujuan SlowDNS: 127.0.0.1:80 (HAProxy -> Dropbear/WS). Ubah ke 127.0.0.1:22 untuk SSH langsung.
 : "${SLOWDNS_UPSTREAM:=127.0.0.1:80}"
+# Gerbang SuryaTunnel aktif: tujuan langsung ke sshd/dropbear harus lewat gerbang.
+if [ -f /etc/suryagate/enabled ]; then
+case "$SLOWDNS_UPSTREAM" in
+127.0.0.1:22) SLOWDNS_UPSTREAM=127.0.0.1:2200 ;;
+127.0.0.1:143) SLOWDNS_UPSTREAM=127.0.0.1:2201 ;;
+esac
+fi
 # 1 = pakai ulang key lama (/etc/slowdns/server.key) supaya akun lama tetap jalan.
 # 0 = buat key baru (public key berubah, user harus ganti public key di aplikasi).
 : "${SLOWDNS_KEEP_OLD_KEY:=0}"
