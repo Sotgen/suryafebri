@@ -64,7 +64,6 @@ PasswordAuthentication yes
 PubkeyAuthentication no
 KbdInteractiveAuthentication no
 UsePAM yes
-AllowGroups $GROUP
 AllowTcpForwarding yes
 X11Forwarding no
 PrintMotd no
@@ -75,6 +74,7 @@ CONF
     [ -f /etc/banner.txt ] && echo "Banner /etc/banner.txt"
   } > "$SSHD_BLT"
   sshd -t -f "$SSHD_BLT" || fail "sshd_config_builtin tidak valid"
+  systemctl try-restart sshd-builtin 2>/dev/null || true
 
   cat > /etc/systemd/system/sshd-builtin.service <<UNIT
 [Unit]
