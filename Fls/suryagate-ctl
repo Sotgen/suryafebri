@@ -13,6 +13,7 @@ SSHD_MAIN=/etc/ssh/sshd_config
 SSHD_BLT=/etc/ssh/sshd_config_builtin
 HAPROXY_CFG=/etc/haproxy/haproxy.cfg
 WS_CONF=/usr/bin/tun.conf
+SLOWDNS_ENV=/root/slowdns/slowdns.env
 SERVICES="suryagate-fw sshd-builtin suryagate-ssh suryagate-ws"
 
 say()  { printf '%s\n' "$*"; }
@@ -22,6 +23,24 @@ need_root() { [ "$(id -u)" -eq 0 ] || fail "jalankan sebagai root"; }
 reload_ssh()     { systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || true; }
 reload_haproxy() { systemctl reload haproxy 2>/dev/null || systemctl restart haproxy 2>/dev/null || true; }
 backup_once()    { [ -f "$1" ] && [ ! -f "$1.pre-suryagate" ] && cp -a "$1" "$1.pre-suryagate" || true; }
+
+# SlowDNS yang meneruskan LANGSUNG ke sshd/dropbear melewati gerbang -> akun bawaan
+# ditolak. ON: 22->2200, 143->2201. OFF: dikembalikan. Tujuan lain (mis. :80) tidak disentuh.
+slowdns_gate() {   # $1 = on|off
+  [ -f "$SLOWDNS_ENV" ] || return 0
+  local from to pair before changed=0
+  for pair in 22:2200 143:2201; do
+    if [ "$1" = on ]; then from=${pair%:*}; to=${pair#*:}; else from=${pair#*:}; to=${pair%:*}; fi
+    before="$(cat "$SLOWDNS_ENV")"
+    sed -i -E "s/^(SLOWDNS_UPSTREAM_ADDR=[\"']?127\.0\.0\.1):$from([\"']?[[:space:]]*)$/\1:$to\2/" "$SLOWDNS_ENV"
+    [ "$before" = "$(cat "$SLOWDNS_ENV")" ] || changed=1
+  done
+  if [ "$changed" = 1 ]; then
+    systemctl daemon-reload; systemctl restart slowdns 2>/dev/null || true
+    say "Tujuan SlowDNS disesuaikan (gerbang $1)."
+  fi
+  return 0
+}
 
 provision() {
   need_root
@@ -187,6 +206,7 @@ enable_gate() {
     sed -i '/\/\/ SSH/,/listen_port/ s/target_port: 143/target_port: 2201/' "$WS_CONF"
   fi
   reload_ssh; reload_haproxy; systemctl restart ws 2>/dev/null || true
+  slowdns_gate on
   touch "$STATE"
 }
 
@@ -194,6 +214,7 @@ disable_gate() {
   need_root
   [ -f "$HAPROXY_CFG" ] && sed -i 's#server dropbear_server 127.0.0.1:2200 check#server dropbear_server 127.0.0.1:22 check#' "$HAPROXY_CFG"
   [ -f "$WS_CONF" ] && sed -i 's/target_port: 2201/target_port: 143/' "$WS_CONF"
+  slowdns_gate off
   reload_haproxy; systemctl restart ws 2>/dev/null || true
   sed -i '/^DenyGroups stbuiltin$/d' "$SSHD_MAIN"
   grep -qx "$NOSHELL" /etc/shells || echo "$NOSHELL" >> /etc/shells
@@ -324,6 +345,7 @@ update() {
   chmod 755 "$tmp"; mv "$tmp" "$BIN"; echo "$url" > "$URL_FILE"
   [ -f /etc/systemd/system/suryagate-ssh.service ] || provision
   [ -f "$STATE" ] && systemctl restart suryagate-ssh suryagate-ws 2>/dev/null
+  [ -f "$STATE" ] && slowdns_gate on
   say "Biner suryagate diperbarui."
 }
 
