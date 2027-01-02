@@ -988,7 +988,6 @@ END
 echo "*/1 * * * * root echo -n > /var/log/nginx/access.log" >/etc/cron.d/log.nginx
 echo "*/10 * * * * root echo -n > /var/log/xray/access.log" >>/etc/cron.d/log.xray
 printf 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n* * * * * root /usr/local/sbin/ssh-quota check >/dev/null 2>&1\n' >/etc/cron.d/ssh-quota
-wget -q -O /root/install-banner.sh "${REPO}Fls/install-banner.sh" && bash /root/install-banner.sh
 service cron restart
 cat >/home/daily_reboot <<END
 5
